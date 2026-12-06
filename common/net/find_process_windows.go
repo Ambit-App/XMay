@@ -118,7 +118,9 @@ func FindProcess(network, srcIP string, srcPort uint16, destIP string, destPort 
 	// drop .exe and path
 	nameSplit := strings.Split(NameWithPath, "/")
 	procName := nameSplit[len(nameSplit)-1]
-	procName = strings.TrimSuffix(procName, ".exe")
+	if len(procName) >= 4 && strings.EqualFold(procName[len(procName)-4:], ".exe") {
+		procName = procName[:len(procName)-4]
+	}
 	return int(pid), procName, NameWithPath, err
 }
 
@@ -139,8 +141,9 @@ func (s *searcher) Search(b []byte, ip netip.Addr, port uint16) (uint32, error) 
 
 		if s.tcpState >= 0 {
 			tcpState := readNativeUint32(row[s.tcpState : s.tcpState+4])
-			// MIB_TCP_STATE_ESTAB, only check established connections for TCP
-			if tcpState != 5 {
+			// Allow MIB_TCP_STATE_SYN_SENT (3), MIB_TCP_STATE_ESTAB (5), MIB_TCP_STATE_FIN_WAIT1 (6)
+			// so freshly intercepted Wintun TCP flows match their owning process.
+			if tcpState != 3 && tcpState != 5 && tcpState != 6 {
 				continue
 			}
 		}

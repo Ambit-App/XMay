@@ -317,6 +317,9 @@ func NewProcessNameMatcher(names []string) *ProcessNameMatcher {
 			name = xrayPath
 		}
 		name := filepath.ToSlash(name)
+		if runtime.GOOS == "windows" {
+			name = strings.ToLower(name)
+		}
 		// /usr/bin/
 		if strings.HasSuffix(name, "/") {
 			folders = append(folders, name)
@@ -328,7 +331,10 @@ func NewProcessNameMatcher(names []string) *ProcessNameMatcher {
 			continue
 		}
 		// curl.exe or curl
-		processNames = append(processNames, strings.TrimSuffix(name, ".exe"))
+		if len(name) >= 4 && strings.EqualFold(name[len(name)-4:], ".exe") {
+			name = name[:len(name)-4]
+		}
+		processNames = append(processNames, name)
 	}
 	return &ProcessNameMatcher{
 		ProcessNames:  processNames,
@@ -380,6 +386,10 @@ func (m *ProcessNameMatcher) Apply(ctx routing.Context) bool {
 		if pid == os.Getpid() {
 			return true
 		}
+	}
+	if runtime.GOOS == "windows" {
+		name = strings.ToLower(name)
+		absPath = strings.ToLower(absPath)
 	}
 	if slices.Contains(m.ProcessNames, name) {
 		return true

@@ -55,19 +55,12 @@ type WindowsTun struct {
 // WindowsTun implements Tun
 var _ Tun = (*WindowsTun)(nil)
 
-// NewTun creates a Wintun interface with the given name. Should a Wintun
-// interface with the same name exist, it tried to be reused.
+// NewTun creates a Wintun interface with the given name. Should a stale Wintun
+// adapter fail to start a session (e.g. 0x4DF ERROR_ALREADY_INITIALIZED) or hit
+// a transient PnP 0x490 ERROR_NOT_FOUND, it closes and recreates the adapter.
 func NewTun(options *Config) (Tun, error) {
-	// instantiate wintun adapter
-	adapter, err := open(options.Name, options.Desc, options.GUID)
+	adapter, session, err := openAndStartSession(options.Name, options.Desc, options.GUID)
 	if err != nil {
-		return nil, err
-	}
-
-	// start the interface with ring buffer capacity of 8 MiB
-	session, err := adapter.StartSession(0x800000)
-	if err != nil {
-		_ = adapter.Close()
 		return nil, err
 	}
 
@@ -82,22 +75,39 @@ func NewTun(options *Config) (Tun, error) {
 	return tun, nil
 }
 
-func open(name, desc, id string) (*wintun.Adapter, error) {
+func openAndStartSession(name, desc, id string) (*wintun.Adapter, wintun.Session, error) {
 	guid, err := adapterGUID(name, id)
 	if err != nil {
-		return nil, err
+		return nil, wintun.Session{}, err
 	}
-	// try to open existing adapter by name
-	adapter, err := wintun.OpenAdapter(name)
-	if err == nil {
-		return adapter, nil
+
+	var lastErr error
+	for attempt := 0; attempt < 3; attempt++ {
+		if attempt > 0 {
+			time.Sleep(250 * time.Millisecond)
+		}
+		var adapter *wintun.Adapter
+		if attempt == 0 {
+			adapter, err = wintun.OpenAdapter(name)
+			if err != nil {
+				adapter, err = wintun.CreateAdapter(name, desc, guid)
+			}
+		} else {
+			adapter, err = wintun.CreateAdapter(name, desc, guid)
+		}
+		if err != nil {
+			lastErr = err
+			continue
+		}
+
+		session, sErr := adapter.StartSession(0x800000)
+		if sErr == nil {
+			return adapter, session, nil
+		}
+		_ = adapter.Close()
+		lastErr = sErr
 	}
-	// try to create adapter anew
-	adapter, err = wintun.CreateAdapter(name, desc, guid)
-	if err == nil {
-		return adapter, nil
-	}
-	return nil, err
+	return nil, wintun.Session{}, lastErr
 }
 
 // adapterGUID returns the GUID that an adapter created with the given name is

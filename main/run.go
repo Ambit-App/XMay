@@ -97,6 +97,7 @@ func executeRun(cmd *base.Command, args []string) {
 		os.Exit(-1)
 	}
 	defer server.Close()
+	fmt.Fprintln(os.Stderr, "XMay core started")
 
 	// Explicitly triggering GC to remove garbage from config loading.
 	runtime.GC()
@@ -105,6 +106,21 @@ func executeRun(cmd *base.Command, args []string) {
 	{
 		osSignals := make(chan os.Signal, 1)
 		signal.Notify(osSignals, os.Interrupt, syscall.SIGTERM)
+		if os.Getenv("XRAY_EXIT_ON_STDIN_CLOSE") == "1" {
+			go func() {
+				var buf [1]byte
+				for {
+					_, err := os.Stdin.Read(buf[:])
+					if err != nil {
+						select {
+						case osSignals <- os.Interrupt:
+						default:
+						}
+						return
+					}
+				}
+			}()
+		}
 		<-osSignals
 	}
 }
